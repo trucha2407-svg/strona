@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Panel Produkcyjny LIVE</title>
+
+<script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.1.3/firebase-database-compat.js"></script>
+
+<style>
+body{font-family:'Segoe UI',Arial,sans-serif;background:#f0f2f5;margin:0;padding:10px}
+#top-bar{display:flex;justify-content:space-between;align-items:center;background:#fff;padding:10px 20px;border-bottom:2px solid #333;margin-bottom:15px}
+
+#login-modal{display:none;position:fixed;inset:0;background:rgba(0,0,0,.7);z-index:9999;justify-content:center;align-items:center}
+.login-box{background:#fff;padding:25px;border-radius:10px;width:260px;text-align:center}
+.login-box input,.login-box button{width:100%;padding:10px;margin:8px 0}
+
+.container{display:flex;gap:15px;flex-wrap:wrap;justify-content:center}
+.card{background:#fff;border:2px solid #333;width:320px;border-radius:10px;overflow:hidden}
+.header{background:#00a2e8;color:#fff;padding:10px;text-align:center;font-weight:bold}
+.content{padding:12px}
+
+.selection-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:15px}
+button{padding:8px;border:2px solid #00a2e8;background:#fff;font-weight:bold;border-radius:5px;cursor:pointer}
+button.active{background:#00a2e8;color:#fff}
+
+.row{display:flex;justify-content:space-between;margin:6px 0;align-items:center}
+input{width:90px;padding:6px;text-align:center;border:1px solid #ccc;font-weight:bold}
+
+.yellow-res{background:yellow;padding:10px;font-weight:bold;text-align:center;margin-top:8px;border:2px solid #333}
+.btn-add{width:100%;background:#28a745;color:#fff;border:none;padding:10px;margin-top:5px}
+.del-btn{background:#dc3545;color:#fff;border:none;padding:4px 10px}
+.blue-val{color:#00a2e8;font-weight:bold}
+
+.readonly-mode .container input{pointer-events:none;background:#f9f9f9}
+.readonly-mode .btn-add,.readonly-mode .del-btn,.readonly-mode .selection-grid button{display:none!important}
+#login-modal,#login-modal *{pointer-events:auto!important}
+</style>
+</head>
+
+<body class="readonly-mode">
+
+<div id="top-bar">
+ <div id="status">TRYB: PODGLĄD</div>
+ <button id="auth-btn">ZALOGUJ</button>
+</div>
+
+<div id="login-modal">
+ <div class="login-box">
+  <input id="login_user" placeholder="Login">
+  <input id="login_pass" type="password" placeholder="Hasło">
+  <button id="login-btn">WEJDŹ</button>
+  <button onclick="loginModal.style.display='none'">ANULUJ</button>
+ </div>
+</div>
+
+<div class="container">
+
+<!-- FMOS -->
+<div class="card">
+ <div class="header">FMOS</div>
+ <div class="content">
+  <div class="selection-grid">
+   <button onclick="changeConfig(480,696,1.45,this)">Footbot</button>
+   <button onclick="changeConfig(720,1044,1.45,this)">Footbot 12H</button>
+   <button onclick="changeConfig(480,1448,3.02,this)">Smoothie</button>
+   <button onclick="changeConfig(720,2172,3.02,this)">Smoothie 12H</button>
+  </div>
+  <div class="row">Czas: <span id="display_time" class="blue-val">720</span></div>
+  <div class="row">FMOS bazowy: <span id="fmos_base">2172</span></div>
+  <div class="row">FMOS po postojach: <span id="fmos_after" class="blue-val">2172</span></div>
+  <div class="yellow-res">DO KOŃCA: <span id="fmos_left">0</span></div>
+  <div class="yellow-res" style="background:#a3ff9e">WYDAJNOŚĆ: <span id="eff">0%</span></div>
+ </div>
+</div>
+
+<!-- PRODUKCJA -->
+<div class="card">
+ <div class="header" style="background:#28a745">PRODUKCJA</div>
+ <div class="content">
+  <div id="prod_list"></div>
+  <button class="btn-add" onclick="addField('prod_list','prod')">+ Dodaj</button>
+  <div class="row">Suma: <span id="sum_prod" class="blue-val">0</span></div>
+ </div>
+</div>
+
+<!-- POSTOJE -->
+<div class="card">
+ <div class="header" style="background:#ffc9fe;color:#000">POSTOJE</div>
+ <div class="content">
+  <div id="stop_list"></div>
+  <button class="btn-add" style="background:#6c757d" onclick="addField('stop_list','stop')">+ Dodaj</button>
+  <div class="row">Suma: <span id="sum_stop">0</span></div>
+ </div>
+</div>
+
+<!-- ZAMÓWIENIE -->
+<div class="card">
+ <div class="header" style="background:#333">STATYSTYKI ZLECENIA</div>
+ <div class="content">
+  <div class="row">Zamówienie: <input id="order_qty" value="0" oninput="run()"></div>
+  <div class="row">Poprz. zmiana 1: <input id="prev1" value="0" oninput="run()"></div>
+  <div class="row">Poprz. zmiana 2: <input id="prev2" value="0" oninput="run()"></div>
+  <hr>
+  <div class="row">Licznik startowy: <span id="start_cnt" class="blue-val">0</span></div>
+  <div class="yellow-res">DO KOŃCA ZLECENIA: <span id="order_left">0</span></div>
+ </div>
+</div>
+
+</div>
+
+<script>
+firebase.initializeApp({
+ databaseURL:"https://panel-ce92e-default-rtdb.europe-west1.firebasedatabase.app"
+});
+const db=firebase.database();
+
+const authBtn=document.getElementById("auth-btn");
+const loginModal=document.getElementById("login-modal");
+const loginBtn=document.getElementById("login-btn");
+const loginUser=document.getElementById("login_user");
+const loginPass=document.getElementById("login_pass");
+const status=document.getElementById("status");
+
+let isAdmin=false;
+let baseTime=720,baseFMOS=2172,mult=3.02;
+
+authBtn.onclick=()=>loginModal.style.display="flex";
+loginBtn.onclick=()=>{
+ if(loginUser.value==="operator"&&loginPass.value==="operator"){
+  isAdmin=true;
+  document.body.classList.remove("readonly-mode");
+  status.innerText="TRYB: EDYCJA";
+  loginModal.style.display="none";
+  run();
+ }else alert("Błędne dane");
+};
+
+db.ref("stan").on("value",snap=>{
+ if(isAdmin)return;
+ const d=snap.val(); if(!d)return;
+ display_time.innerText=d.displayTime;
+ fmos_base.innerText=d.baseFMOS;
+ fmos_after.innerText=d.fmosAfterStops;
+ fmos_left.innerText=d.fmosLeft;
+ eff.innerText=d.efficiency+"%";
+ sum_prod.innerText=d.totalProd;
+ sum_stop.innerText=d.totalStops;
+ order_left.innerText=d.orderLeft;
+});
+
+function addField(id,cls){
+ if(!isAdmin)return;
+ const d=document.createElement("div");
+ d.className="row";
+ d.innerHTML=`<input class="${cls}" value="0" oninput="run()"> <button class="del-btn" onclick="this.parentNode.remove();run()">X</button>`;
+ document.getElementById(id).appendChild(d);
+ run();
+}
+
+function changeConfig(t,f,m,b){
+ if(!isAdmin)return;
+ baseTime=t;baseFMOS=f;mult=m;
+ run();
+}
+
+function run(){
+ let p=0,s=0;
+ document.querySelectorAll(".prod").forEach(i=>p+=+i.value||0);
+ document.querySelectorAll(".stop").forEach(i=>s+=+i.value||0);
+
+ let order=+order_qty.value||0;
+ let start=+prev1.value+ +prev2.value;
+
+ let fmosAfter=Math.round(baseFMOS-(s*mult));
+ let fmosLeft=fmosAfter-p;
+ let effVal=Math.round(p/(fmosAfter||1)*100);
+ let left=Math.max(order-(start+p),0);
+
+ display_time.innerText=baseTime-s;
+ fmos_base.innerText=baseFMOS;
+ fmos_after.innerText=fmosAfter;
+ fmos_left.innerText=fmosLeft;
+ eff.innerText=effVal+"%";
+ sum_prod.innerText=p;
+ sum_stop.innerText=s;
+ start_cnt.innerText=start;
+ order_left.innerText=left;
+
+ if(isAdmin){
+  db.ref("stan").set({
+   baseTime,
+   baseFMOS,
+   fmosAfterStops:fmosAfter,
+   mult,
+   totalProd:p,
+   totalStops:s,
+   displayTime:baseTime-s,
+   fmosLeft:fmosLeft,
+   efficiency:effVal,
+   orderLeft:left
+  });
+ }
+}
+</script>
+
+</body>
+</html>
